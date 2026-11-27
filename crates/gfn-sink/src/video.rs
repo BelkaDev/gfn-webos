@@ -198,7 +198,12 @@ impl VideoPipeline {
 const REOPEN_RETRY: Duration = Duration::from_millis(500);
 /// A decoder error ends the session (the core reports it as a stream error), so it is reported
 /// only once reopening has kept failing this long.
-const REOPEN_GIVE_UP: Duration = Duration::from_secs(10);
+const REOPEN_GIVE_UP: Duration = Duration::from_secs(3);
+/// Some decoders (seen with AV1 on Starfish, webOS TV Lite 6.3 / LG CineBeam Q) slowly accumulate
+/// artifacts on still pictures: the server then sends only small predicted frames and an error
+/// is copied forward until the next keyframe, which may never come. A keyframe clears it, so ask
+/// for one whenever none has arrived for this long. Requests coalesce in the NVST transport.
+const KEYFRAME_REFRESH: Duration = Duration::from_secs(3);
 
 fn run(
     backend: &'static str,
@@ -213,6 +218,9 @@ fn run(
     let mut last_reopen: Option<Instant> = None;
     // Since when the decoder has been needed but missing, and the error that took it away.
     let mut broken: Option<(Instant, String)> = None;
+    // Last keyframe handed to the decoder, and last periodic refresh request.
+    let mut last_keyframe = Instant::now();
+    let mut last_refresh = Instant::now();
     loop {
         let (frame, queued_at) = {
             let mut state = shared.lock();
@@ -285,6 +293,12 @@ fn run(
                 shared.request_keyframe(&frame.mid, "decoder buffer full");
             }
             Ok(Decoded::Accepted) => {
+                if frame.keyframe {
+                    last_keyframe = Instant::now();
+                } else if last_keyframe.elapsed() >= KEYFRAME_REFRESH && last_refresh.elapsed() >= KEYFRAME_REFRESH {
+                    last_refresh = Instant::now();
+                    shared.request_keyframe(&frame.mid, "periodic refresh");
+                }
                 let _ = shared.feedback.send(MediaFeedback::VideoFrameAccepted {
                     frame_index: frame.frame_index,
                     timestamp: frame.timestamp,

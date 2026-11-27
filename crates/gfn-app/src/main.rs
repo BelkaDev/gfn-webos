@@ -441,7 +441,7 @@ fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
     // AV1 is claimed on every TV, as the Settings screen warns: older decoders refuse it at Load.
     let codecs = vec![gfn_sink::MediaVideoCodec::H264, gfn_sink::MediaVideoCodec::H265, gfn_sink::MediaVideoCodec::Av1];
     // The C9 panel is HDR10; the player takes HDR from the stream's own VUI and SEI.
-    let backend = SinkBackend::new("starfish", "webos", codecs, decoder, audio).with_hdr(vec![gfn_sink::MediaVideoCodec::H265]);
+    let backend = SinkBackend::new("starfish", "webos", codecs, decoder, audio).with_hdr(vec![gfn_sink::MediaVideoCodec::H265, gfn_sink::MediaVideoCodec::Av1]); // gfn-webos (local): AV1 HDR10 for the CineBeam Q, where H.265 crashes
     (backend, None)
 }
 

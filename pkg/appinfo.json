@@ -4,7 +4,7 @@
   "vendor": "gfn-webos",
   "type": "native",
   "main": "gfn-app",
-  "title": "GFN webOS (dev)",
+  "title": "GFN webOS (refresh, no drc, AV1 HDR)",
   "appDescription": "Unofficial GeForce NOW client - not affiliated with NVIDIA",
   "icon": "icon.png",
   "iconColor": "#76b900",

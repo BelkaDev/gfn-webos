@@ -65,7 +65,7 @@ impl StreamSettings {
         if let Some(codec) = stored["codec"].as_str().filter(|c| CODECS.iter().any(|(v, _)| v == c)) {
             settings.codec = codec.to_owned();
         }
-        settings.hdr = stored["hdr"].as_bool().unwrap_or(false) && settings.codec == "h265";
+        settings.hdr = stored["hdr"].as_bool().unwrap_or(false) && (settings.codec == "h265" || settings.codec == "av1");
         if TV && stored["player"].as_str() == Some("ndl") && settings.codec == "h264" {
             settings.player = "ndl".into();
         }

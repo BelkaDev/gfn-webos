@@ -1293,7 +1293,7 @@ impl SettingRow {
             Self::FrameRate => "Frames per second. 120 fps depends on your membership and the game; the server falls back to what it allows.",
             Self::Bitrate => "The most data the stream may use. Higher is sharper but needs a steadier network; on Wi-Fi, 20 Mbps or less avoids stutter.",
             Self::Codec => "H.265 gives a sharper picture at the same bitrate; AV1 sharper still, on TVs from 2020 on. H.264 may respond a few milliseconds faster. This version does not check which codecs your TV decodes: if a stream does not start, choose another.",
-            Self::Hdr => "Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV.",
+            Self::Hdr => "Streams HDR10 when the game and your membership support it, and needs H.265 or AV1 (turning it on with H.264 selects AV1). Experimental on this TV.",
             Self::Player => "Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.",
         }
     }
@@ -1357,15 +1357,16 @@ impl App {
             SettingRow::Codec => {
                 let values: Vec<&str> = settings::CODECS.iter().map(|(v, _)| *v).collect();
                 s.codec = next(&values, s.codec.as_str(), forward, wrap).to_owned();
-                s.hdr &= s.codec == "h265";
+                s.hdr &= s.codec == "h265" || s.codec == "av1";
                 if s.codec != "h264" {
                     s.player = "starfish".into();
                 }
             }
             SettingRow::Hdr => {
                 s.hdr = next(&[false, true], s.hdr, forward, wrap);
-                if s.hdr {
-                    s.codec = "h265".into();
+                if s.hdr && s.codec == "h264" {
+                    // gfn-webos (local): AV1, not H.265 (H.265 reboots the CineBeam Q).
+                    s.codec = "av1".into();
                     s.player = "starfish".into();
                 }
             }
