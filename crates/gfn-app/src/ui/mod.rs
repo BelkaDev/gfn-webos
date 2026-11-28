@@ -735,7 +735,17 @@ impl App {
             catalog_app_id: game.app_id.clone(),
             title: game.title.clone(),
             scope: self.scope.clone(),
-            settings: self.stream_settings.clone(),
+            settings: {
+                // gfn-webos (local): HDR only for games that have it. Otherwise the server sends a
+                // 10-bit SDR stream that the player (told hdrType none) shows as garbage on the
+                // CineBeam Q (seen with It Takes Two).
+                let mut settings = self.stream_settings.clone();
+                if settings.hdr && !variant.hdr {
+                    settings.hdr = false;
+                    println!("HDR off for {}: no HDR in this game", game.title);
+                }
+                settings
+            },
         };
         println!("launching {} ({} variant {})", game.title, variant.store, variant.id);
         self.session = Some(session::start(core, self.runtime.clone(), launch, self.updates.clone()));
