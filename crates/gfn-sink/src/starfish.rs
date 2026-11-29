@@ -16,6 +16,70 @@ struct StarfishDecoder {
     stats: Stats,
     /// This second's plane-lag samples (start, sum, count), published for the stats overlay.
     lag_window: (Instant, i64, i64),
+    /// gfn-webos (local): AV1 only. Size from the first sequence header this pipeline was fed.
+    av1: bool,
+    seq_size: Option<(u32, u32)>,
+}
+
+/// gfn-webos (local): max_frame_width/height of the first AV1 sequence header OBU in an access
+/// unit. Games change their display mode mid-stream (Hellblade: 3840x2160 -> 1440x1080) and the
+/// server follows; Starfish keeps the old size and shows garbage, so the pipeline is reloaded.
+fn av1_sequence_size(data: &[u8]) -> Option<(u32, u32)> {
+    struct Bits<'a> { b: &'a [u8], p: usize }
+    impl Bits<'_> {
+        fn f(&mut self, n: usize) -> Option<u32> {
+            let mut v = 0u32;
+            for _ in 0..n {
+                let byte = *self.b.get(self.p / 8)?;
+                v = (v << 1) | u32::from((byte >> (7 - self.p % 8)) & 1);
+                self.p += 1;
+            }
+            Some(v)
+        }
+    }
+    let mut i = 0;
+    while i < data.len() {
+        let header = data[i];
+        let obu_type = (header >> 3) & 0xf;
+        let has_extension = header & 4 != 0;
+        let has_size = header & 2 != 0;
+        i += 1 + usize::from(has_extension);
+        if !has_size { return None }
+        let (mut size, mut shift) = (0usize, 0);
+        loop {
+            let byte = *data.get(i)?;
+            i += 1;
+            size |= usize::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 { break }
+            shift += 7;
+            if shift > 56 { return None }
+        }
+        if obu_type == 1 {
+            let mut r = Bits { b: data.get(i..i.checked_add(size)?)?, p: 0 };
+            let _profile = r.f(3)?;
+            let still = r.f(1)?;
+            let reduced = r.f(1)?;
+            if reduced == 1 {
+                r.f(5)?;
+            } else {
+                let timing = r.f(1)?;
+                if timing == 1 { return None } // not sent by GFN; not worth parsing
+                let initial_delay = r.f(1)?;
+                if initial_delay == 1 { return None }
+                let count = r.f(5)? + 1;
+                for _ in 0..count {
+                    r.f(12)?;
+                    if r.f(5)? > 7 { r.f(1)?; }
+                }
+            }
+            let _ = still;
+            let wb = r.f(4)? as usize + 1;
+            let hb = r.f(4)? as usize + 1;
+            return Some((r.f(wb)? + 1, r.f(hb)? + 1));
+        }
+        i += size;
+    }
+    None
 }
 
 fn sample_lag(window: &mut (Instant, i64, i64), lag: i64) {
@@ -103,6 +167,18 @@ impl VideoDecoder for StarfishDecoder {
         // stream timestamps carry whatever head start the stream had over Load/Play, which it then
         // holds as a constant delay (measured 9 s). Arrival-stamped frames are always due now
         // (moonlight-tv's ss4s does the same).
+        if self.av1 && frame.keyframe {
+            if let Some(size) = av1_sequence_size(&frame.data) {
+                match self.seq_size {
+                    None => self.seq_size = Some(size),
+                    Some(old) if old != size => {
+                        // The caller reopens the pipeline and asks for a keyframe.
+                        return Err(format!("stream size changed {}x{} -> {}x{}", old.0, old.1, size.0, size.1));
+                    }
+                    _ => {}
+                }
+            }
+        }
         let pts = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);
         // A full source buffer means the decoder is behind; waiting only adds latency.
         let started = Instant::now();
@@ -165,7 +241,8 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             payload: tuned(LoadPayload::live(codec, config.width, config.height, config.fps)),
             display,
         })?;
-        Ok(Box::new(StarfishDecoder { video, opened: Instant::now(), presented: 0, stats: Stats::new(), lag_window: (Instant::now(), 0, 0) }) as Box<dyn VideoDecoder>)
+        let av1 = matches!(config.codec, MediaVideoCodec::Av1);
+        Ok(Box::new(StarfishDecoder { video, opened: Instant::now(), presented: 0, stats: Stats::new(), lag_window: (Instant::now(), 0, 0), av1, seq_size: None }) as Box<dyn VideoDecoder>)
     })
 }
 

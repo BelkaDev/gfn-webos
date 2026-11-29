@@ -740,9 +740,7 @@ impl App {
                 // 10-bit SDR stream that the player (told hdrType none) shows as garbage on the
                 // CineBeam Q (seen with It Takes Two).
                 let mut settings = self.stream_settings.clone();
-                // Games GFN doesn't flag as HDR although they do HDR on the cloud PC.
-                const FORCE_HDR: &[&str] = &["REANIMAL"];
-                if settings.hdr && !variant.hdr && !FORCE_HDR.iter().any(|t| t.eq_ignore_ascii_case(game.title.trim())) {
+                if settings.hdr && !variant.hdr {
                     settings.hdr = false;
                     println!("HDR off for {}: no HDR in this game", game.title);
                 }
