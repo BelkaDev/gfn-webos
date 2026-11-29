@@ -51,6 +51,8 @@ pub enum FeedResult {
 pub enum Event {
     FrameReady { pts: i64 },
     Error { code: i64, message: String },
+    /// gfn-webos (local): the pipeline's video info (type 4) with the size it is decoding.
+    VideoSize { width: u32, height: u32 },
     /// Everything else; the message is logged where it arrives, so it is not carried.
     Other { kind: c_int, num: i64 },
 }
@@ -355,6 +357,13 @@ fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
     let event = match kind {
         CB_FRAME_READY => Event::FrameReady { pts: num },
         CB_ERROR => Event::Error { code: num, message: message.to_owned() },
+        4 if message.contains("\"video\":") => {
+            let field = |key: &str| between(message, key, ',').and_then(|v| v.trim().parse::<u32>().ok());
+            match (field("\"width\":"), field("\"height\":")) {
+                (Some(width), Some(height)) => Event::VideoSize { width, height },
+                _ => Event::Other { kind, num },
+            }
+        }
         _ => Event::Other { kind, num },
     };
     if let Some(events) = &state.events {

@@ -19,7 +19,13 @@ struct StarfishDecoder {
     /// gfn-webos (local): AV1 only. Size from the first sequence header this pipeline was fed.
     av1: bool,
     seq_size: Option<(u32, u32)>,
+    /// gfn-webos (local): first size the pipeline reported decoding.
+    reported_size: Option<(u32, u32)>,
 }
+
+/// gfn-webos (local): when the pipeline was last reopened for a size change, so a stream that
+/// keeps switching cannot make it reload in a loop.
+static LAST_SIZE_RELOAD: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
 /// gfn-webos (local): max_frame_width/height of the first AV1 sequence header OBU in an access
 /// unit. Games change their display mode mid-stream (Hellblade: 3840x2160 -> 1440x1080) and the
@@ -208,6 +214,20 @@ impl VideoDecoder for StarfishDecoder {
                 Event::Error { code, message } => {
                     pipeline_error.get_or_insert(format!("pipeline error {code}: {message}"));
                 }
+                Event::VideoSize { width, height } => match self.reported_size {
+                    None => self.reported_size = Some((width, height)),
+                    Some(old) if old != (width, height) => {
+                        let mut last = LAST_SIZE_RELOAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if last.is_none_or(|at| at.elapsed() > Duration::from_secs(10)) {
+                            *last = Some(Instant::now());
+                            pipeline_error.get_or_insert(format!(
+                                "stream size changed {}x{} -> {width}x{height} (pipeline reload)", old.0, old.1
+                            ));
+                        }
+                        self.reported_size = Some((width, height));
+                    }
+                    _ => {}
+                },
                 Event::Other { kind: 47, num, .. } => self.stats.sink_displayed += num,
                 Event::Other { kind: 46, num, .. } => self.stats.sink_dropped += num,
                 Event::Other { .. } => {}
@@ -242,7 +262,7 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
             display,
         })?;
         let av1 = matches!(config.codec, MediaVideoCodec::Av1);
-        Ok(Box::new(StarfishDecoder { video, opened: Instant::now(), presented: 0, stats: Stats::new(), lag_window: (Instant::now(), 0, 0), av1, seq_size: None }) as Box<dyn VideoDecoder>)
+        Ok(Box::new(StarfishDecoder { video, opened: Instant::now(), presented: 0, stats: Stats::new(), lag_window: (Instant::now(), 0, 0), av1, seq_size: None, reported_size: None }) as Box<dyn VideoDecoder>)
     })
 }
 
